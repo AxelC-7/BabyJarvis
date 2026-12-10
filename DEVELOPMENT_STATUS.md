@@ -18,7 +18,7 @@ La rama `feature/local-ollama-runtime` reemplaza el proveedor Gemini por Ollama 
 
 1. `jarvis_gui.py`: interfaz Tkinter persistente.
 2. `agent_service.py`: trabajador serial, cola, eventos y cancelación.
-3. `gemini_agent.py`: conserva el ciclo de decisión, validación de estrategia, ejecución y verificación; el nombre histórico del archivo se mantiene para evitar una refactorización no necesaria.
+3. `ollama_agent.py`: conserva el ciclo de decisión, validación de estrategia, ejecución y verificación; el nombre histórico del archivo se mantiene para evitar una refactorización no necesaria.
 4. `screen_vision.py`: prompt Markdown, captura, validación JSON y coordenadas normalizadas 0..1000.
 5. `cursor_control.py`: acciones nativas de mouse y teclado.
 6. La verificación de finalización toma una captura nueva y consulta el mismo modelo local. No se declara éxito sin evidencia.
