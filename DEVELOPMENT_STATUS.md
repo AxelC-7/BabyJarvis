@@ -7,7 +7,9 @@ La rama `feature/local-ollama-runtime` reemplaza el proveedor Gemini por Ollama 
 - Endpoint configurable: `OLLAMA_URL`, predeterminado `http://localhost:11434`.
 - Modelo ligero predeterminado: `moondream`; se puede cambiar a `qwen2.5vl:3b` mediante `OLLAMA_MODEL`.
 - Cliente HTTP persistente en `ollama_client.py`, usando `/api/chat`, imágenes base64 en `messages[].images`, `stream=false` y `keep_alive=10m`.
-- Antes de codificar, las capturas se convierten a RGB, se redimensionan proporcionalmente hasta 960 × 540 y se comprimen en JPEG.
+- Las capturas se convierten a RGB y JPEG. Moondream usa un máximo de 640 × 360; Qwen2.5-VL 3B usa hasta 960 × 540.
+- El prompt visual es compacto para limitar tokens de entrada; la respuesta del agente se limita a 192 tokens.
+- El contexto solicitado es configurable con `OLLAMA_NUM_CTX` y usa 2048 por defecto.
 - El cliente comprueba `/api/tags` al iniciar y verifica que el modelo exista localmente.
 - Los timeouts y errores de conexión/HTTP producen un error claro. No hay fallback a nube ni reintentos automáticos.
 - La configuración está en `.env.example`; no hay API Key.
