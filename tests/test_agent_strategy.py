@@ -6,7 +6,7 @@ from threading import Event
 import pytest
 
 from desktop_geometry import ScreenGeometry
-from gemini_agent import (
+from ollama_agent import (
     DEFAULT_OLLAMA_MODEL,
     OllamaFatalError,
     TaskContext,
@@ -131,9 +131,9 @@ def test_single_ollama_request_uses_selected_model_and_never_retries(monkeypatch
             calls.append((prompt, image_bytes, kwargs))
             raise RuntimeError("simulated local API failure")
 
-    monkeypatch.setattr("gemini_agent._run_api_call", lambda operation, context: operation())
+    monkeypatch.setattr("ollama_agent._run_api_call", lambda operation, context: operation())
     with pytest.raises(OllamaFatalError, match="sin reintentos"):
-        from gemini_agent import _generate_single_model
+        from ollama_agent import _generate_single_model
         _generate_single_model(
             FakeOllama(), "prompt", b"png", make_context()
         )
