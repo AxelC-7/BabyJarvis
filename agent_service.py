@@ -1,4 +1,4 @@
-"""Serialized background service for Jarvis desktop tasks."""
+"""Serialized background service for local Ollama desktop tasks."""
 
 from __future__ import annotations
 
@@ -17,11 +17,9 @@ from typing import Callable
 
 from gemini_agent import (
     MAX_TASK_DURATION_SECONDS,
-    FIXED_GEMINI_MODEL,
     TaskCancelled,
     TaskContext,
     TaskControl,
-    MODEL_MANAGER,
     _authorization_summary,
     _redacted_actions,
     _redact_sensitive,
@@ -30,7 +28,6 @@ from gemini_agent import (
     set_primary_model,
     get_primary_model,
 )
-from gemini_model_manager import ModelDiagnosticResult
 from screen_vision import CursorAction, ScreenFrame, capture_screen
 
 
@@ -109,7 +106,7 @@ class ModelsDiscoveredEvent:
 
 @dataclass(frozen=True)
 class ModelDiagnosticsCompletedEvent:
-    results: tuple[ModelDiagnosticResult, ...]
+    results: tuple[object, ...]
     cancelled: bool
 
 
@@ -166,7 +163,7 @@ class AgentService:
         client_factory: Callable[[], object] = create_client,
         task_runner: Callable[..., bool] = run_task,
         task_duration: float = MAX_TASK_DURATION_SECONDS,
-        model_manager=MODEL_MANAGER,
+        model_manager=None,
     ) -> None:
         self.events: queue.Queue[AgentEvent] = queue.Queue()
         self._tasks: queue.Queue[_Task | _ModelJob] = queue.Queue()
@@ -218,69 +215,39 @@ class AgentService:
         self.events.put(ActivityEvent("Instrucción agregada a la cola.", task.task_id))
         return task.task_id
 
+
     def discover_models(self) -> None:
-        """Queue a read-only discovery of models exposed by the configured Gemini API key."""
-        self._queue_model_job("discover")
+        """Report the configured local Ollama model without remote discovery."""
+        model = self.selected_model
+        self.events.put(ModelsDiscoveredEvent((model,)))
+        self.events.put(ActivityEvent(
+            f"Modelo local configurado: {model}. No se consulta ningún servicio externo."
+        ))
 
     def test_model_compatibility(self) -> None:
         raise RuntimeError(
-            f"El modelo está fijado en {FIXED_GEMINI_MODEL}; no se ejecutan pruebas sobre otros modelos."
+            "No hay barrido remoto de modelos. Configura un modelo de visión instalado en Ollama."
         )
 
     def cancel_model_tests(self) -> bool:
-        with self._lock:
-            event = self._model_job_cancelled
-        if event is None or event.is_set():
-            return False
-        event.set()
-        return True
+        return False
 
     def select_primary_model(self, model: str) -> None:
         with self._lock:
-            if (
-                self._active_task is not None
-                or self._active_control is not None
-                or self._model_job_queued
-                or not self._tasks.empty()
-            ):
-                raise RuntimeError(
-                    "No se puede cambiar el modelo mientras hay tareas o diagnósticos pendientes."
-                )
-        set_primary_model(model)
+            if self._active_task is not None or self._active_control is not None or not self._tasks.empty():
+                raise RuntimeError("No se puede cambiar el modelo mientras hay tareas pendientes.")
+        normalized = model.strip()
+        if not normalized:
+            raise ValueError("El modelo no puede estar vacío.")
+        set_primary_model(normalized)
         self.events.put(PrimaryModelSelectedEvent(get_primary_model()))
 
     def model_report(self) -> dict[str, object] | None:
-        report = self._model_manager.fresh_report()
-        if report is None:
-            return None
-        report["discovered_models"] = self._model_manager.fresh_discovered_models()
-        if not self._model_manager.results_are_fresh():
-            report["results"] = []
-        return report
+        return {"discovered_models": [self.selected_model], "results": []}
 
     @property
     def selected_model(self) -> str:
         return get_primary_model()
-
-    def _queue_model_job(self, operation: str, models: list[str] | None = None) -> None:
-        with self._lock:
-            if self._shutdown.is_set():
-                raise RuntimeError("El servicio está detenido.")
-            if self._startup_error is not None:
-                raise RuntimeError("Gemini no pudo inicializarse.")
-            if self._model_job_queued:
-                raise RuntimeError("Ya hay un diagnóstico de modelos en curso o en cola.")
-            cancelled = threading.Event()
-            self._model_job_cancelled = cancelled
-            self._model_job_queued = True
-            self._tasks.put(_ModelJob(operation, cancelled, tuple(models or ())))
-        self.events.put(
-            ActivityEvent(
-                "Búsqueda de modelos agregada a la cola."
-                if operation == "discover"
-                else "Prueba de compatibilidad agregada a la cola."
-            )
-        )
 
     def authorize(
         self, batch_id: str, actions: tuple[CursorAction, ...], approved: bool
@@ -502,7 +469,7 @@ class AgentService:
                 self.events.put(StatusEvent(AgentState.STOPPED, task.task_id))
                 self.events.put(
                     ActivityEvent(
-                        "Instrucción descartada porque Gemini no pudo inicializarse.",
+                        "Instrucción descartada porque Ollama no pudo inicializarse.",
                         task.task_id,
                     )
                 )
