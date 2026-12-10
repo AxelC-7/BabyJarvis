@@ -22,7 +22,7 @@ def test_screenshot_is_resized_proportionally_before_base64() -> None:
     encoded = client.prepare_image(make_png())
     decoded = base64.b64decode(encoded)
     with Image.open(BytesIO(decoded)) as image:
-        assert image.size == (960, 540)
+        assert image.size == (640, 360)
         assert image.format == "JPEG"
     client.close()
 
@@ -55,6 +55,25 @@ def test_generate_sends_image_base64_and_keep_alive() -> None:
     assert payload["model"] == "moondream"
     assert payload["keep_alive"] == "10m"
     assert payload["stream"] is False
+    assert payload["options"]["num_ctx"] == 2048
+    assert payload["options"]["num_predict"] == 192
     image_b64 = payload["messages"][0]["images"][0]
     assert isinstance(image_b64, str)
     assert len(base64.b64decode(image_b64)) > 0
+
+
+
+def test_qwen_uses_larger_image_size_by_default() -> None:
+    client = OllamaClient(model="qwen2.5vl:3b")
+    assert client.max_image_size == (960, 540)
+    client.close()
+
+
+def test_num_ctx_can_be_configured_and_invalid_values_are_rejected() -> None:
+    import pytest
+
+    client = OllamaClient(num_ctx=3072)
+    assert client.num_ctx == 3072
+    client.close()
+    with pytest.raises(ValueError, match="OLLAMA_NUM_CTX"):
+        OllamaClient(num_ctx=256)
