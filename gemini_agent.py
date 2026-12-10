@@ -1,11 +1,9 @@
-"""Asistente visual de escritorio para Windows con Gemini."""
+"""Asistente visual de escritorio local con Ollama."""
 
 from __future__ import annotations
 
-import base64
 import json
 import logging
-import math
 import os
 import queue
 import re
@@ -17,8 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from google import genai
-from google.genai import types
+from ollama_client import OllamaClient, DEFAULT_MODEL
 
 from cursor_control import (
     click_cursor,
@@ -33,7 +30,6 @@ from cursor_control import (
     type_text,
 )
 from desktop_geometry import ScreenGeometry, get_screen_geometry
-from gemini_model_manager import GeminiModelManager
 from screen_vision import (
     AgentDecision,
     CursorAction,
@@ -46,15 +42,15 @@ from screen_vision import (
 
 BASE_DIR = Path(__file__).resolve().parent
 LOG_PATH = BASE_DIR / "agent_debug.log"
-FIXED_GEMINI_MODEL = "gemini-3.5-flash"
-MODEL = FIXED_GEMINI_MODEL
-TIMEOUT_SECONDS = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "60"))
+FIXED_GEMINI_MODEL = DEFAULT_MODEL
+MODEL = os.getenv("OLLAMA_MODEL", DEFAULT_MODEL)
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "90"))
 MAX_ACTIONS = int(os.getenv("MAX_SCREEN_ACTIONS", "8"))
 MAX_TASK_DURATION_SECONDS = float(os.getenv("MAX_TASK_DURATION_SECONDS", "180"))
 AUTHORIZATION_TIMEOUT_SECONDS = 30.0
 MAX_DECISION_ROUNDS = 8
 LOGGER = logging.getLogger("gemini_agent")
-MODEL_MANAGER = GeminiModelManager()
 
 
 def _redact_sensitive(text: str) -> str:
@@ -81,8 +77,11 @@ class TaskTimeout(RuntimeError):
     """Raised when a task reaches its global time budget."""
 
 
-class GeminiFatalError(RuntimeError):
-    """Raised when Gemini or its response fails; the agent must stop."""
+class OllamaFatalError(RuntimeError):
+    """Raised when local Ollama or its response fails; the agent must stop."""
+
+
+GeminiFatalError = OllamaFatalError
 
 
 @dataclass
@@ -208,49 +207,41 @@ def load_env_file(path: Path) -> None:
         os.environ[key] = value
 
 
-def create_client() -> genai.Client:
-    """Inicializa el cliente Gemini y restaura el modelo principal seleccionado."""
-    global MODEL, TIMEOUT_SECONDS, MAX_ACTIONS, MAX_TASK_DURATION_SECONDS
+def create_client() -> OllamaClient:
+    """Initialize and validate the configured local Ollama model."""
+    global MODEL, TIMEOUT_SECONDS, MAX_ACTIONS, MAX_TASK_DURATION_SECONDS, OLLAMA_URL
     load_env_file(BASE_DIR / ".env")
-    MODEL = MODEL_MANAGER.selected_primary(FIXED_GEMINI_MODEL)
-    TIMEOUT_SECONDS = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "60"))
+    MODEL = os.getenv("OLLAMA_MODEL", DEFAULT_MODEL).strip()
+    OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+    TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "90"))
     MAX_ACTIONS = int(os.getenv("MAX_SCREEN_ACTIONS", "8"))
-    MAX_TASK_DURATION_SECONDS = float(os.getenv("MAX_TASK_DURATION_SECONDS", "180"))
-    if os.getenv("GEMINI_KEY_ROTATED", "").casefold() != "true":
-        raise RuntimeError(
-            "Gemini esta bloqueado hasta reemplazar la clave expuesta y "
-            "configurar GEMINI_KEY_ROTATED=true."
-        )
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        raise RuntimeError("Falta GEMINI_API_KEY. Configúrala en .env o como variable de entorno.")
-    if not math.isfinite(TIMEOUT_SECONDS) or TIMEOUT_SECONDS <= 0:
-        raise ValueError("GEMINI_TIMEOUT_SECONDS debe ser mayor que cero.")
-    if not math.isfinite(MAX_TASK_DURATION_SECONDS) or MAX_TASK_DURATION_SECONDS <= TIMEOUT_SECONDS:
-        raise ValueError("MAX_TASK_DURATION_SECONDS debe superar GEMINI_TIMEOUT_SECONDS.")
+    MAX_TASK_DURATION_SECONDS = float(os.getenv("MAX_TASK_DURATION_SECONDS", "240"))
+    if TIMEOUT_SECONDS <= 0:
+        raise ValueError("OLLAMA_TIMEOUT_SECONDS debe ser mayor que cero.")
+    if MAX_TASK_DURATION_SECONDS <= TIMEOUT_SECONDS:
+        raise ValueError("MAX_TASK_DURATION_SECONDS debe superar OLLAMA_TIMEOUT_SECONDS.")
     if not 1 <= MAX_ACTIONS <= 60:
         raise ValueError("MAX_SCREEN_ACTIONS debe estar entre 1 y 60.")
-    return genai.Client(
-        api_key=api_key,
-        http_options=types.HttpOptions(
-            timeout=int(TIMEOUT_SECONDS * 1000),
-            retry_options=types.HttpRetryOptions(attempts=1),
-        ),
+    client = OllamaClient(
+        base_url=OLLAMA_URL,
+        model=MODEL,
+        timeout_seconds=TIMEOUT_SECONDS,
+        keep_alive=os.getenv("OLLAMA_KEEP_ALIVE", "10m"),
+        max_image_size=(960, 540),
     )
+    client.check_ready()
+    return client
 
 
 def get_primary_model() -> str:
-    """Return the model currently selected for all task and verification requests."""
     return MODEL
 
 
 def set_primary_model(model: str) -> None:
-    """Persist and activate a model explicitly selected from API discovery."""
     global MODEL
     normalized = model.strip()
     if not normalized:
         raise ValueError("El identificador del modelo no puede estar vacío.")
-    MODEL_MANAGER.select_primary(normalized)
     MODEL = normalized
 
 
@@ -301,7 +292,7 @@ def _run_api_call(operation, context: TaskContext):
             result_queue.put((False, exc))
 
     _check_task(context)
-    worker = threading.Thread(target=invoke, daemon=True, name="gemini-api-call")
+    worker = threading.Thread(target=invoke, daemon=True, name="ollama-local-call")
     worker.start()
     while True:
         _check_task(context)
@@ -319,115 +310,78 @@ def _run_api_call(operation, context: TaskContext):
 
 
 def _generate_single_model(
-    client: genai.Client,
-    contents: list[object],
-    config: types.GenerateContentConfig,
+    client: OllamaClient,
+    prompt: str,
+    image_bytes: bytes,
     context: TaskContext,
-):
-    """Make exactly one request to the selected model; any failure is fatal."""
-    model = MODEL
+    *,
+    max_tokens: int = 1024,
+    temperature: float = 0.1,
+) -> str:
+    """Make exactly one request to the local model; failures are fatal."""
     if context.activity is not None:
-        context.activity(f"Usando exclusivamente Gemini {model}; sin fallback ni reintentos.")
+        context.activity(f"Usando Ollama local: {MODEL}; sin fallback ni reintentos.")
     started_at = time.monotonic()
-    LOGGER.info("Solicitud única a Gemini iniciada: modelo=%s", model)
+    LOGGER.info("Solicitud local a Ollama: modelo=%s", MODEL)
     try:
-        response = _run_api_call(
-            lambda: client.models.generate_content(model=model, contents=contents, config=config),
+        result = _run_api_call(
+            lambda: client.generate(
+                prompt, image_bytes, max_tokens=max_tokens, temperature=temperature
+            ),
             context,
         )
     except (TaskTimeout, TaskCancelled):
         raise
     except Exception as exc:
-        elapsed = time.monotonic() - started_at
-        LOGGER.error(
-            "Fallo definitivo de Gemini: modelo=%s tipo=%s duracion=%.2fs; no habrá reintento ni fallback.",
-            model, type(exc).__name__, elapsed,
-        )
-        raise GeminiFatalError(
-            f"Falló la única solicitud a {model} ({type(exc).__name__}). "
-            "BabyJarvis se detendrá sin reintentar ni cambiar de modelo."
+        LOGGER.error("Fallo de Ollama: modelo=%s tipo=%s duracion=%.2fs",
+                     MODEL, type(exc).__name__, time.monotonic() - started_at)
+        raise OllamaFatalError(
+            f"Falló la solicitud a Ollama ({type(exc).__name__}): {exc}. "
+            "Se detiene sin reintentos ni fallback."
         ) from exc
-    LOGGER.info("Solicitud única completada: modelo=%s duracion=%.2fs", model, time.monotonic() - started_at)
-    return response
+    LOGGER.info("Respuesta Ollama recibida en %.2fs", time.monotonic() - started_at)
+    return result
 
 
-def _image_contents(prompt: str, frame: ScreenFrame) -> list[object]:
-    image = types.Part.from_bytes(data=frame.png_bytes, mime_type="image/png")
-    return [prompt, image]
+def _image_contents(prompt: str, frame: ScreenFrame) -> tuple[str, bytes]:
+    return prompt, frame.png_bytes
 
 
-def ask_gemini(
-    client: genai.Client,
+def ask_ollama(
+    client: OllamaClient,
     task: str,
     frame: ScreenFrame,
     previous_actions: list[str],
     context: TaskContext,
 ) -> AgentDecision:
     def generate(contents: object) -> str:
-        if not isinstance(contents, list) or len(contents) != 2:
-            raise ValueError("El contrato visual envio un contenido invalido.")
-        prompt_part, image_part = contents
-        if (
-            not isinstance(prompt_part, dict)
-            or prompt_part.get("type") != "text"
-            or not isinstance(prompt_part.get("text"), str)
-            or not isinstance(image_part, dict)
-            or image_part.get("type") != "image"
-            or not isinstance(image_part.get("data"), str)
-        ):
-            raise ValueError("El contrato visual envio una imagen invalida.")
-        image_bytes = base64.b64decode(image_part["data"], validate=True)
-        response = _generate_single_model(
-            client,
-            [
-                prompt_part["text"],
-                types.Part.from_bytes(
-                    data=image_bytes,
-                    mime_type=image_part.get("mime_type", "image/png"),
-                ),
-            ],
-            types.GenerateContentConfig(
-                response_mime_type="application/json",
-                temperature=0.1,
-                max_output_tokens=1024,
-            ),
-            context,
+        if not isinstance(contents, dict):
+            raise ValueError("El contenido visual enviado a Ollama es inválido.")
+        prompt = contents.get("text")
+        image_bytes = contents.get("image_bytes")
+        if not isinstance(prompt, str) or not isinstance(image_bytes, bytes):
+            raise ValueError("El prompt o la captura enviada a Ollama es inválida.")
+        response_text = _generate_single_model(
+            client, prompt, image_bytes, context,
+            max_tokens=1024, temperature=0.1,
         )
-        candidates = getattr(response, "candidates", None) or []
-        finish_reason = getattr(candidates[0], "finish_reason", None) if candidates else None
-        if finish_reason is not None:
-            finish_label = str(getattr(finish_reason, "name", finish_reason))
-            LOGGER.info("Finalización de respuesta Gemini: %s", finish_label)
-            if finish_label.upper().endswith("MAX_TOKENS"):
-                raise RuntimeError(
-                    "Gemini agotó el límite de tokens antes de completar el JSON. "
-                    "La respuesta se descarta íntegramente y no se ejecutan acciones."
-                )
-        response_text = (response.text or "").strip()
-        _task_activity(
-            context,
-            "RESPUESTA COMPLETA DE GEMINI (salida recibida):\n"
-            + _redact_sensitive(response_text),
-        )
+        _task_activity(context, "RESPUESTA COMPLETA DE OLLAMA:\n" + _redact_sensitive(response_text))
         return response_text
 
     try:
         return suggest_cursor_action(
-            generate,
-            MODEL,
-            task,
-            frame,
+            generate, MODEL, task, frame,
             history=tuple(previous_actions),
             cursor_attempted=context.cursor_attempted,
             win_r_attempted=context.win_r_attempted,
             shell_opened=context.shell_opened,
         )
-    except GeminiFatalError:
+    except OllamaFatalError:
         raise
     except (ValueError, RuntimeError, TypeError) as exc:
-        raise GeminiFatalError(
-            f"Gemini devolvió una respuesta inválida o coordenadas fuera de la captura "
-            f"({frame.width}x{frame.height}). Se descarta la respuesta y se detiene todo: {exc}"
+        raise OllamaFatalError(
+            f"Ollama devolvió una respuesta inválida o coordenadas fuera de "
+            f"la captura ({frame.width}x{frame.height}): {exc}"
         ) from exc
 
 
@@ -585,7 +539,7 @@ def _validate_strategy_actions(actions: list[CursorAction], context: TaskContext
             None,
         )
         if click_index is None:
-            raise GeminiFatalError(
+            raise OllamaFatalError(
                 "El primer lote debe ejecutar un clic o doble clic visible con el cursor."
             )
         if any(
@@ -725,49 +679,37 @@ def _execute_action(action: CursorAction, frame: ScreenFrame, context: TaskConte
     raise ValueError(f"Accion no permitida: {action.action!r}.")
 
 
-def _verify_task(client: genai.Client, task: str, context: TaskContext) -> tuple[bool, str]:
-    """Verify completion with the same fixed model; no secondary model is used."""
+def _verify_task(client: OllamaClient, task: str, context: TaskContext) -> tuple[bool, str]:
+    """Verify completion from a fresh screenshot using the same local model."""
     frame = context.capture() if context.capture is not None else capture_screen()
     context.geometry = frame.geometry
-    width, height = frame.width, frame.height
-    prompt = f"""Evalua exclusivamente la captura actual frente al objetivo del usuario.
+    prompt = f"""Evalúa exclusivamente la captura actual frente al objetivo del usuario.
 Devuelve JSON exacto: {{"completed":true|false,"evidence":"breve evidencia visible"}}.
-No des por terminado el objetivo por afirmaciones anteriores del asistente; verifica evidencia
-visible en esta imagen. Si no puedes confirmarlo inequívocamente, completed debe ser false.
-La imagen conserva proporcion y mide {width}x{height}.
+No aceptes afirmaciones anteriores; verifica evidencia visible en esta imagen.
+Si no puedes confirmarlo inequívocamente, completed debe ser false.
 Objetivo del usuario: {json.dumps(task, ensure_ascii=False)}"""
     response = _generate_single_model(
-        client,
-        _image_contents(prompt, frame),
-        types.GenerateContentConfig(response_mime_type="application/json", temperature=0, max_output_tokens=200),
-        context,
+        client, prompt, frame.png_bytes, context, max_tokens=200, temperature=0
     )
     try:
-        result = json.loads((response.text or "").strip())
+        result = json.loads(response)
     except json.JSONDecodeError as exc:
-        raise GeminiFatalError(
-            f"La verificación de {MODEL} devolvió JSON inválido; se detiene todo."
-        ) from exc
+        raise OllamaFatalError("La verificación de Ollama devolvió JSON inválido.") from exc
     if (
         not isinstance(result, dict)
         or set(result) != {"completed", "evidence"}
         or not isinstance(result["completed"], bool)
         or not isinstance(result["evidence"], str)
     ):
-        raise GeminiFatalError(
-            f"La verificación de {MODEL} incumplió el contrato; se detiene todo."
-        )
+        raise OllamaFatalError("La verificación de Ollama incumplió el contrato JSON.")
     evidence = result["evidence"].strip()
     completed = result["completed"] and bool(evidence)
-    if result["completed"] and not evidence:
-        LOGGER.warning("El verificador no devolvio evidencia; no se acepta como exito.")
-    LOGGER.info("Verificacion visual con el modelo seleccionado (%s): completed=%s", MODEL, completed)
+    LOGGER.info("Verificación visual local (%s): completed=%s", MODEL, completed)
     return completed, evidence
 
 
-
 def run_task(
-    client: genai.Client,
+    client: OllamaClient,
     task: str,
     *,
     control: TaskControl | None = None,
@@ -798,7 +740,7 @@ def run_task(
         _check_task(context)
         decision_rounds += 1
         _task_status(context, "thinking")
-        _task_activity(context, "Capturando pantalla y consultando a Gemini...")
+        _task_activity(context, "Capturando pantalla y consultando a Ollama local...")
         frame = context.capture() if context.capture is not None else capture_screen()
         context.geometry = frame.geometry
         LOGGER.info(
@@ -808,16 +750,16 @@ def run_task(
             frame.geometry.left, frame.geometry.top,
             frame.geometry.dpi_awareness, frame.geometry.system_dpi,
         )
-        decision = ask_gemini(client, task, frame, history, context)
+        decision = ask_ollama(client, task, frame, history, context)
         actions = decision.actions
         _task_activity(
             context,
-            f"DECISIÓN INTERPRETADA DE GEMINI: estado={decision.status}; "
+            f"DECISIÓN INTERPRETADA DE OLLAMA: estado={decision.status}; "
             f"mensaje={_redact_sensitive(decision.message or '(sin mensaje)')}; "
             f"acciones={json.dumps(_redacted_actions(list(actions)), ensure_ascii=False)}",
         )
         LOGGER.info(
-            "Estado propuesto por Gemini: %s; acciones: %s",
+            "Estado propuesto por Ollama: %s; acciones: %s",
             decision.status,
             json.dumps(_redacted_actions(list(actions)), ensure_ascii=False),
         )
@@ -829,16 +771,16 @@ def run_task(
             )
             if last_error_stage == current_error_stage:
                 raise GeminiFatalError(
-                    "Gemini repitió el mismo obstáculo sin ejecutar la siguiente estrategia; se detiene todo."
+                    "Ollama repitió el mismo obstáculo sin ejecutar la siguiente estrategia; se detiene todo."
                 )
             last_error_stage = current_error_stage
-            LOGGER.warning("Gemini informo un obstaculo; se evaluara la siguiente etapa permitida: %s", _redact_sensitive(decision.message))
+            LOGGER.warning("Ollama informó un obstaculo; se evaluara la siguiente etapa permitida: %s", _redact_sensitive(decision.message))
             if context.shell_opened and context.shell_command_attempted:
                 raise GeminiFatalError(
                     "El lanzamiento solicitado no se pudo verificar; se detiene la tarea sin ejecutar otro método nativo."
                 )
             if not context.cursor_attempted:
-                raise GeminiFatalError("Gemini no pudo identificar un control visible para el primer intento con el cursor.")
+                raise GeminiFatalError("Ollama no pudo identificar un control visible para el primer intento con el cursor.")
             history.append(
                 "Obstáculo observado: "
                 f"{_redact_sensitive(decision.message)}. Cambia únicamente a la siguiente etapa: Win+R después del clic; luego CMD/PowerShell si Win+R falla."
@@ -866,12 +808,12 @@ def run_task(
             )
             continue
         if decision.status != "continue" or not actions:
-            raise GeminiFatalError("Gemini devolvio una decision continue sin acciones; se detiene todo.")
+            raise GeminiFatalError("Ollama devolvió una decision continue sin acciones; se detiene todo.")
         _validate_strategy_actions(list(actions), context)
         if len(actions) > MAX_ACTIONS - actions_done:
             LOGGER.error("Lote rechazado: el modelo superó el límite global de acciones.")
             raise GeminiFatalError(
-                "Gemini superó el límite global de acciones; se detiene todo sin ejecutar el lote."
+                "Ollama superó el límite global de acciones; se detiene todo sin ejecutar el lote."
             )
 
         repeated = _repeated_click_point(actions, last_click_point, consecutive_clicks_at_point)
@@ -939,7 +881,7 @@ def run_task(
 def main() -> None:
     """Bucle principal de conversación."""
     setup_logging()
-    LOGGER.info("Inicializando cliente Gemini.")
+    LOGGER.info("Inicializando cliente Ollama local.")
     try:
         client = create_client()
     except Exception as exc:
@@ -947,9 +889,9 @@ def main() -> None:
         print(f"No se pudo iniciar el asistente: {_redact_sensitive(str(exc))}")
         return
 
-    LOGGER.info("Cliente Gemini listo; modelo configurado: %s", MODEL)
-    print(f"Asistente visual listo (modelo: {MODEL}).")
-    print("Las capturas de pantalla se envían a Gemini para analizar la interfaz.")
+    LOGGER.info("Ollama local listo; modelo configurado: %s", MODEL)
+    print(f"Asistente visual local listo (modelo: {MODEL}).")
+    print("Las capturas se procesan localmente; no se envían a servicios externos.")
     print("Escribe una instrucción o 'salir'. Mueve el cursor a la esquina superior izquierda para abortar.")
     while True:
         try:
