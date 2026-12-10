@@ -7,9 +7,9 @@ import pytest
 
 from desktop_geometry import ScreenGeometry
 from gemini_agent import (
-    FIXED_GEMINI_MODEL,
+    DEFAULT_OLLAMA_MODEL,
     OllamaFatalError,
-    GeminiFatalError,
+    OllamaFatalError,
     TaskContext,
     _generate_single_model,
     _record_strategy_progress,
@@ -27,12 +27,12 @@ def make_context() -> TaskContext:
 
 
 def test_default_local_model_is_moondream() -> None:
-    assert FIXED_GEMINI_MODEL == "moondream"
+    assert DEFAULT_OLLAMA_MODEL == "moondream"
 
 
 def test_first_strategy_requires_a_real_cursor_click() -> None:
     context = make_context()
-    with pytest.raises(GeminiFatalError, match="clic visible"):
+    with pytest.raises(OllamaFatalError, match="clic visible"):
         _validate_strategy_actions(
             [CursorAction("press", keys=("WINDOWS", "R"))],
             context,
@@ -56,7 +56,7 @@ def test_first_batch_cannot_use_windows_shortcuts_after_a_click_without_new_capt
         CursorAction("click", x=20, y=20),
         CursorAction("press", keys=("WINDOWS", "S")),
     ]
-    with pytest.raises(GeminiFatalError, match="No se permiten atajos"):
+    with pytest.raises(OllamaFatalError, match="No se permiten atajos"):
         _validate_strategy_actions(actions, context)
 
 
@@ -80,7 +80,7 @@ def test_cursor_attempt_is_recorded_only_after_click_execution() -> None:
 def test_console_cannot_be_launched_before_win_r() -> None:
     context = make_context()
     context.cursor_attempted = True
-    with pytest.raises(GeminiFatalError, match="antes de intentar Win"):
+    with pytest.raises(OllamaFatalError, match="antes de intentar Win"):
         _validate_strategy_actions([CursorAction("write", text="cmd")], context)
 
 
@@ -88,7 +88,7 @@ def test_shell_command_requires_console_opened_through_run_dialog() -> None:
     context = make_context()
     context.cursor_attempted = True
     context.win_r_attempted = True
-    with pytest.raises(GeminiFatalError, match="no fue abierto"):
+    with pytest.raises(OllamaFatalError, match="no fue abierto"):
         _validate_strategy_actions(
             [CursorAction("write", text="start firefox")],
             context,
@@ -104,7 +104,7 @@ def test_only_simple_application_launch_commands_are_allowed_in_shell() -> None:
         [CursorAction("write", text="start firefox")],
         context,
     )
-    with pytest.raises(GeminiFatalError, match="comandos simples de lanzamiento"):
+    with pytest.raises(OllamaFatalError, match="comandos simples de lanzamiento"):
         _validate_strategy_actions(
             [CursorAction("write", text="Start-Process firefox; Remove-Item *")],
             context,
