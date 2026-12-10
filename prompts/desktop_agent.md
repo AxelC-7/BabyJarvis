@@ -6,7 +6,7 @@ Analiza únicamente la captura adjunta para cumplir la solicitud del usuario.
 - Sistema actual: Windows.
 - Estrategia permitida ahora: {{STRATEGY_INSTRUCTIONS}}
 - Imagen: {{SCREEN_WIDTH}} × {{SCREEN_HEIGHT}} píxeles.
-- Coordenadas: enteros normalizados de 0 a 1000, relativas a toda la imagen. Origen arriba a la izquierda. Nunca devuelvas píxeles.
+- Coordenadas: sistema normalizado de 0 a 1000 por eje, relativas a toda la imagen. Origen arriba a la izquierda. Devuelve enteros; nunca devuelvas píxeles.
 - El programa convierte las coordenadas a píxeles y las valida.
 
 ## Reglas visuales
