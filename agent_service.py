@@ -553,6 +553,10 @@ class AgentService:
                     self._active_batch_id = None
                 self._discard_authorization_responses()
 
+        close_client = getattr(client, "close", None)
+        if callable(close_client):
+            close_client()
+
     def _capture_for_task(self, task: _Task, control: TaskControl) -> ScreenFrame:
         context = control.context
         if context is None:
