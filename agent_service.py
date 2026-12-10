@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable
 
-from gemini_agent import (
+from ollama_agent import (
     MAX_TASK_DURATION_SECONDS,
     TaskCancelled,
     TaskContext,
@@ -367,7 +367,7 @@ class AgentService:
         reply: queue.Queue[ScreenFrame | BaseException] = queue.Queue(maxsize=1)
         self.events.put(CaptureRequestEvent(uuid.uuid4().hex, reply))
         while True:
-            from gemini_agent import _check_task
+            from ollama_agent import _check_task
 
             _check_task(context)
             try:
