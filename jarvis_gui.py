@@ -469,7 +469,7 @@ class JarvisApp:
 
 
 def main() -> None:
-    from ollama_agent import setup_logging
+    from gemini_agent import setup_logging
 
     setup_logging()
     root = tk.Tk()
