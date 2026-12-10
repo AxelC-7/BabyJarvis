@@ -222,7 +222,7 @@ def create_client() -> OllamaClient:
         model=MODEL,
         timeout_seconds=TIMEOUT_SECONDS,
         keep_alive=os.getenv("OLLAMA_KEEP_ALIVE", "10m"),
-        max_image_size=(960, 540),
+        num_ctx=int(os.getenv("OLLAMA_NUM_CTX", "2048")),
     )
     client.check_ready()
     _ACTIVE_CLIENT = client
@@ -361,7 +361,7 @@ def ask_ollama(
             raise ValueError("El prompt o la captura enviada a Ollama es inválida.")
         response_text = _generate_single_model(
             client, prompt, image_bytes, context,
-            max_tokens=1024, temperature=0.1,
+            max_tokens=192, temperature=0.1,
         )
         _task_activity(context, "RESPUESTA COMPLETA DE OLLAMA:\n" + _redact_sensitive(response_text))
         return response_text
