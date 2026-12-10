@@ -11,7 +11,7 @@ from PIL import Image
 
 
 DEFAULT_OLLAMA_URL = "http://localhost:11434"
-DEFAULT_MODEL = "qwen2.5vl:3b"
+DEFAULT_MODEL = "moondream"
 DEFAULT_KEEP_ALIVE = "10m"
 DEFAULT_IMAGE_SIZE = (960, 540)
 
@@ -63,7 +63,7 @@ class OllamaClient:
             for item in models
             if isinstance(item, dict) and isinstance(item.get("name"), str)
         }
-        if self.model not in names:
+        if self.model not in names and f"{self.model}:latest" not in names:
             raise OllamaError(
                 f"El modelo local '{self.model}' no está instalado. "
                 f"Ejecuta: ollama pull {self.model}"
