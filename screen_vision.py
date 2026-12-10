@@ -366,7 +366,7 @@ def suggest_cursor_action(
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"Ollama devolvió JSON incompleto o inválido (longitud={len(output)}, posición={exc.pos}): {exc.msg}. No se ejecutará ninguna acción.") from exc
     if not isinstance(payload, dict):
-        raise RuntimeError("Gemini devolvió una acción de cursor con formato inválido.")
+        raise RuntimeError("Ollama devolvió una acción de cursor con formato inválido.")
     status = payload.get("status")
     if not isinstance(status, str):
         raise RuntimeError("El campo status debe ser una cadena.")
@@ -382,7 +382,7 @@ def suggest_cursor_action(
             'Ollama debe devolver continue con actions o un estado terminal independiente.'
         )
     if not isinstance(payload.get("actions"), list):
-        raise RuntimeError("Gemini devolvió una lista de acciones con formato inválido.")
+        raise RuntimeError("Ollama devolvió una lista de acciones con formato inválido.")
     raw_actions = payload["actions"]
     if not raw_actions:
         raise ValueError("El estado continue requiere al menos una acción.")
@@ -415,7 +415,7 @@ def suggest_cursor_action(
             if action == "click":
                 button = raw_action.get("button", "left")
                 if button not in {"left", "right", "middle"}:
-                    raise ValueError("Gemini propuso un botón de clic no permitido.")
+                    raise ValueError("Ollama propuso un botón de clic no permitido.")
             parsed_actions.append(
                 CursorAction(
                     action,
@@ -505,7 +505,7 @@ def suggest_cursor_action(
                 or delta == 0
                 or abs(delta) > 1200
             ):
-                raise ValueError("Gemini propuso un desplazamiento fuera del límite.")
+                raise ValueError("Ollama propuso un desplazamiento fuera del límite.")
             parsed_actions.append(
                 CursorAction("scroll", x=x, y=y, scroll_delta=delta)
             )
@@ -517,7 +517,7 @@ def suggest_cursor_action(
             )
             parsed_actions.append(CursorAction("wait", duration=seconds))
         else:
-            raise ValueError(f"Gemini propuso una acción no permitida: {action!r}.")
+            raise ValueError(f"Ollama propuso una acción no permitida: {action!r}.")
 
     return AgentDecision(status="continue", actions=tuple(parsed_actions))
 
