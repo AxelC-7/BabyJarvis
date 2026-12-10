@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable
 
-from gemini_agent import (
+from jarvis_agent import (
     MAX_TASK_DURATION_SECONDS,
     TaskCancelled,
     TaskContext,
@@ -350,7 +350,7 @@ class AgentService:
     def _emit_activity(self, task_id: str, message: str) -> None:
         safe_message = _redact_sensitive(message)
         self._archive_trace_event(task_id, "activity", {"message": safe_message})
-        logging.getLogger("gemini_agent").info(
+        logging.getLogger("jarvis_agent").info(
             "[tarea %s] %s", task_id[:8], safe_message
         )
         self.events.put(ActivityEvent(safe_message, task_id))
@@ -367,7 +367,7 @@ class AgentService:
         reply: queue.Queue[ScreenFrame | BaseException] = queue.Queue(maxsize=1)
         self.events.put(CaptureRequestEvent(uuid.uuid4().hex, reply))
         while True:
-            from gemini_agent import _check_task
+            from jarvis_agent import _check_task
 
             _check_task(context)
             try:
@@ -525,7 +525,7 @@ class AgentService:
                 message = _redact_sensitive(
                     f"{type(exc).__name__}: {exc}\nTRAZA COMPLETA:\n{trace}"
                 )
-                logging.getLogger("gemini_agent").error(
+                logging.getLogger("jarvis_agent").error(
                     "[tarea %s] Fallo fatal; se detiene el servicio completo:\n%s",
                     task.task_id[:8], message,
                 )
@@ -573,7 +573,7 @@ class AgentService:
                 self.events.put(ModelsDiscoveredEvent(tuple(models)))
                 if not job.cancelled.is_set():
                     self.events.put(
-                        ActivityEvent(f"Se encontraron {len(models)} modelos devueltos por la API Gemini.")
+                        ActivityEvent(f"Se encontraron {len(models)} modelos devueltos por la API Ollama.")
                     )
             else:
                 results = self._model_manager.test_models(
