@@ -303,7 +303,7 @@ def _run_api_call(operation, context: TaskContext):
     if not succeeded:
         if isinstance(result, BaseException):
             raise result
-        raise RuntimeError("La llamada a Gemini termino sin un resultado valido.")
+        raise RuntimeError("La llamada a Ollama terminó sin un resultado válido.")
     return result
 
 
