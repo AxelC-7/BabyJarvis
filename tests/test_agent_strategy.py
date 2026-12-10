@@ -9,7 +9,6 @@ from desktop_geometry import ScreenGeometry
 from gemini_agent import (
     DEFAULT_OLLAMA_MODEL,
     OllamaFatalError,
-    OllamaFatalError,
     TaskContext,
     _generate_single_model,
     _record_strategy_progress,
