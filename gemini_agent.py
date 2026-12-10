@@ -802,7 +802,7 @@ def run_task(
                 "siempre según los controles visibles del sistema. No repitas el mismo clic sin cambios."
             )
             LOGGER.warning(
-                "El estado success de Gemini no fue confirmado; se reanalizara la pantalla."
+                "El estado success de Ollama no fue confirmado; se reanalizara la pantalla."
             )
             continue
         if decision.status != "continue" or not actions:
