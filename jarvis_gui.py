@@ -102,7 +102,7 @@ class JarvisApp:
         self.control_tab = ttk.Frame(self.notebook)
         self.models_tab = ttk.Frame(self.notebook)
         self.notebook.add(self.control_tab, text="Control")
-        self.notebook.add(self.models_tab, text="Modelos Gemini")
+        self.notebook.add(self.models_tab, text="Modelo local")
         self.control_tab.columnconfigure(0, weight=1)
         self.control_tab.rowconfigure(0, weight=1)
 
@@ -128,7 +128,7 @@ class JarvisApp:
         actions.grid(row=0, column=0, sticky="ew", padx=8, pady=8)
         self.discover_models_button = ttk.Button(
             actions,
-            text="Buscar modelos disponibles",
+            text="Actualizar modelo local",
             command=self._discover_models,
         )
         self.discover_models_button.pack(side="left", padx=3)
@@ -144,7 +144,7 @@ class JarvisApp:
             command=self._cancel_model_tests,
             state="disabled",
         ).pack(side="left", padx=3)
-        self.model_progress_text = tk.StringVar(value=f"Modelo principal actual: {self.service.selected_model}. Busca modelos y selecciona cuál quieres utilizar.")
+        self.model_progress_text = tk.StringVar(value=f"Modelo Ollama local: {self.service.selected_model}. Puedes cambiar el identificador en el campo inferior.")
         ttk.Label(self.models_tab, textvariable=self.model_progress_text).grid(
             row=1, column=0, sticky="ew", padx=10
         )
@@ -166,7 +166,7 @@ class JarvisApp:
         )
         for column, heading, width in (
             ("model", "Modelo", 230),
-            ("status", "Compatibilidad", 180),
+            ("status", "Estado", 180),
             ("duration", "Duración (s)", 100),
             ("reason", "Motivo", 380),
         ):
@@ -241,7 +241,7 @@ class JarvisApp:
         available = list(dict.fromkeys(self._discovered_models))
         self.primary_model_combo.configure(
             values=available,
-            state="readonly" if available else "disabled",
+            state="normal",
         )
         if self.service.selected_model in available:
             self.primary_model.set(self.service.selected_model)
@@ -253,7 +253,7 @@ class JarvisApp:
     def _discover_models(self) -> None:
         try:
             self.service.discover_models()
-            self.model_progress_text.set("Buscando todos los modelos disponibles...")
+            self.model_progress_text.set("Consultando el modelo configurado localmente...")
             self.model_progress.configure(mode="indeterminate")
             self.model_progress.start(12)
         except Exception as exc:
@@ -351,7 +351,7 @@ class JarvisApp:
             self._append_activity(event.message)
         elif isinstance(event, ActionProposalEvent):
             self._append_activity(
-                f"PROPUESTA GEMINI [{event.batch_id[:8]}]:\\n{event.summary}"
+                f"PROPUESTA OLLAMA [{event.batch_id[:8]}]:\\n{event.summary}"
             )
         elif isinstance(event, CaptureRequestEvent):
             self._capture_without_jarvis(event)
@@ -368,7 +368,7 @@ class JarvisApp:
             self._discovered_models = list(event.models)
             self._render_model_table()
             self.model_progress_text.set(
-                f"Encontrados {len(event.models)} modelos devueltos por la API Gemini (sin filtros de compatibilidad)."
+                f"Encontrados {len(event.models)} modelos devueltos por la API Ollama (sin filtros de compatibilidad)."
             )
         elif isinstance(event, ModelDiagnosticsCompletedEvent):
             self.model_progress.stop()
@@ -453,7 +453,7 @@ class JarvisApp:
         import logging
 
         timestamped = f"[{datetime.now().astimezone().isoformat(timespec='seconds')}] {message}"
-        logging.getLogger("gemini_agent").info("GUI: %s", message)
+        logging.getLogger("jarvis_agent").info("GUI: %s", message)
         self.activity.configure(state="normal")
         self.activity.insert(tk.END, timestamped + "\n")
         self.activity.see(tk.END)
@@ -469,7 +469,7 @@ class JarvisApp:
 
 
 def main() -> None:
-    from gemini_agent import setup_logging
+    from ollama_agent import setup_logging
 
     setup_logging()
     root = tk.Tk()
