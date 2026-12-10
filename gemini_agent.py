@@ -42,16 +42,16 @@ from screen_vision import (
 
 BASE_DIR = Path(__file__).resolve().parent
 LOG_PATH = BASE_DIR / "agent_debug.log"
-FIXED_GEMINI_MODEL = DEFAULT_MODEL
+DEFAULT_OLLAMA_MODEL = DEFAULT_MODEL
 MODEL = os.getenv("OLLAMA_MODEL", DEFAULT_MODEL)
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 _ACTIVE_CLIENT: OllamaClient | None = None
 TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "90"))
 MAX_ACTIONS = int(os.getenv("MAX_SCREEN_ACTIONS", "8"))
-MAX_TASK_DURATION_SECONDS = float(os.getenv("MAX_TASK_DURATION_SECONDS", "180"))
+MAX_TASK_DURATION_SECONDS = float(os.getenv("MAX_TASK_DURATION_SECONDS", "240"))
 AUTHORIZATION_TIMEOUT_SECONDS = 30.0
 MAX_DECISION_ROUNDS = 8
-LOGGER = logging.getLogger("gemini_agent")
+LOGGER = logging.getLogger("jarvis_agent")
 
 
 def _redact_sensitive(text: str) -> str:
@@ -77,9 +77,6 @@ class TaskTimeout(RuntimeError):
 
 class OllamaFatalError(RuntimeError):
     """Raised when local Ollama or its response fails; the agent must stop."""
-
-
-GeminiFatalError = OllamaFatalError
 
 
 @dataclass
@@ -547,7 +544,7 @@ def _validate_strategy_actions(actions: list[CursorAction], context: TaskContext
             action.action in {"write", "press"}
             for action in actions[:click_index]
         ):
-            raise GeminiFatalError(
+            raise OllamaFatalError(
                 "No se permite escribir ni usar teclas antes del primer clic con el cursor."
             )
         if any(
@@ -555,12 +552,12 @@ def _validate_strategy_actions(actions: list[CursorAction], context: TaskContext
             and any(key.casefold() != "enter" for key in action.keys)
             for action in actions[click_index + 1:]
         ):
-            raise GeminiFatalError(
+            raise OllamaFatalError(
                 "No se permiten atajos de teclado en el primer lote; primero debe observarse el clic."
             )
     for action in actions:
         if _is_windows_run_shortcut(action) and not context.cursor_attempted:
-            raise GeminiFatalError("Win+R fue propuesto antes del intento obligatorio con el cursor.")
+            raise OllamaFatalError("Win+R fue propuesto antes del intento obligatorio con el cursor.")
         if action.action != "write":
             continue
         text = action.text.strip()
@@ -572,25 +569,25 @@ def _validate_strategy_actions(actions: list[CursorAction], context: TaskContext
         )
         is_shell_command = bool(re.match(r"(?i)^(?:start|start-process)\b", text))
         if is_shell_launcher and not context.win_r_attempted:
-            raise GeminiFatalError("CMD/PowerShell fue propuesto antes de intentar Win+R.")
+            raise OllamaFatalError("CMD/PowerShell fue propuesto antes de intentar Win+R.")
         if is_shell_command:
             if not context.shell_opened:
-                raise GeminiFatalError(
+                raise OllamaFatalError(
                     "Se rechazó un comando porque CMD/PowerShell no fue abierto mediante Win+R."
                 )
             if command_match is None:
-                raise GeminiFatalError(
+                raise OllamaFatalError(
                     "Solo se permiten comandos simples de lanzamiento, sin argumentos ni comandos encadenados."
                 )
             if context.shell_command_pending or context.shell_command_attempted:
-                raise GeminiFatalError("Solo se permite un comando de consola y debe confirmarse con Enter.")
+                raise OllamaFatalError("Solo se permite un comando de consola y debe confirmarse con Enter.")
         elif context.shell_opened:
-            raise GeminiFatalError(
+            raise OllamaFatalError(
                 "Con CMD/PowerShell abierto solo se permite un comando simple de lanzamiento."
             )
         elif context.win_r_attempted and not is_shell_launcher:
             if not re.fullmatch(r"[A-Za-z0-9_.+-]+", text):
-                raise GeminiFatalError(
+                raise OllamaFatalError(
                     "Ejecutar solo admite el nombre simple de una aplicación, sin argumentos ni comandos encadenados."
                 )
 
@@ -771,17 +768,17 @@ def run_task(
                 context.shell_opened,
             )
             if last_error_stage == current_error_stage:
-                raise GeminiFatalError(
+                raise OllamaFatalError(
                     "Ollama repitió el mismo obstáculo sin ejecutar la siguiente estrategia; se detiene todo."
                 )
             last_error_stage = current_error_stage
             LOGGER.warning("Ollama informó un obstaculo; se evaluara la siguiente etapa permitida: %s", _redact_sensitive(decision.message))
             if context.shell_opened and context.shell_command_attempted:
-                raise GeminiFatalError(
+                raise OllamaFatalError(
                     "El lanzamiento solicitado no se pudo verificar; se detiene la tarea sin ejecutar otro método nativo."
                 )
             if not context.cursor_attempted:
-                raise GeminiFatalError("Ollama no pudo identificar un control visible para el primer intento con el cursor.")
+                raise OllamaFatalError("Ollama no pudo identificar un control visible para el primer intento con el cursor.")
             history.append(
                 "Obstáculo observado: "
                 f"{_redact_sensitive(decision.message)}. Cambia únicamente a la siguiente etapa: Win+R después del clic; luego CMD/PowerShell si Win+R falla."
@@ -809,11 +806,11 @@ def run_task(
             )
             continue
         if decision.status != "continue" or not actions:
-            raise GeminiFatalError("Ollama devolvió una decision continue sin acciones; se detiene todo.")
+            raise OllamaFatalError("Ollama devolvió una decision continue sin acciones; se detiene todo.")
         _validate_strategy_actions(list(actions), context)
         if len(actions) > MAX_ACTIONS - actions_done:
             LOGGER.error("Lote rechazado: el modelo superó el límite global de acciones.")
-            raise GeminiFatalError(
+            raise OllamaFatalError(
                 "Ollama superó el límite global de acciones; se detiene todo sin ejecutar el lote."
             )
 
@@ -822,7 +819,7 @@ def run_task(
             if point_reanalyzed == repeated:
                 LOGGER.warning("Tarea detenida tras repetir el pixel (%s,%s) despues de reanalizar.", *repeated)
                 _task_activity(context, "La tarea se detuvo tras repetir el mismo píxel después de reanalizar.")
-                raise GeminiFatalError(
+                raise OllamaFatalError(
                     f"Se repitió el mismo clic ({repeated[0]},{repeated[1]}) sin progreso; se detiene todo."
                 )
             point_reanalyzed = repeated
@@ -876,7 +873,7 @@ def run_task(
             _sleep_for_task(0.15, context)
 
     LOGGER.error("Tarea detenida al alcanzar %s rondas de decision.", MAX_DECISION_ROUNDS)
-    raise GeminiFatalError(f"Se alcanzó el límite de {MAX_DECISION_ROUNDS} decisiones; se detiene todo sin declarar éxito.")
+    raise OllamaFatalError(f"Se alcanzó el límite de {MAX_DECISION_ROUNDS} decisiones; se detiene todo sin declarar éxito.")
 
 
 def main() -> None:
