@@ -795,7 +795,7 @@ def run_task(
                 _task_activity(context, f"Resultado verificado visualmente: {evidence}")
                 return True
             history.append(
-                "Gemini informo success, pero la verificacion visual independiente "
+                "Ollama informó success, pero la verificacion visual independiente "
                 "no confirmo el objetivo. El método anterior no consiguió el objetivo. "
                 "Reobserva la pantalla y cambia de estrategia: primero cursor si aún no "
                 "se probó; después Win+R; luego CMD/PowerShell con lanzamiento seguro; "
