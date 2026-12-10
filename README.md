@@ -1,85 +1,86 @@
 # BabyJarvis
 
-Asistente visual de escritorio para Windows basado en Gemini. La aplicación analiza capturas del monitor principal y ejecuta las acciones propuestas en modo autónomo, sin aprobación manual por lote. El usuario conserva pausa y parada de emergencia.
+Asistente visual de escritorio que analiza capturas y controla el equipo mediante un modelo de visión ejecutado localmente con Ollama. Las imágenes y los prompts se envían únicamente a `http://localhost:11434`; no se requiere API Key ni servicio de IA en la nube.
 
 ## Requisitos
 
 - Windows 10 u 11.
 - Python 3.11 de 64 bits.
-- Una API Key válida de Google Gemini.
-- Conexión a Internet para las llamadas a Gemini.
+- Ollama instalado y ejecutándose localmente.
+- Un modelo de visión descargado en Ollama.
 
-## Instalación inicial
+## Modelo recomendado para equipos modestos
 
-Abre PowerShell en la carpeta del repositorio y ejecuta:
+El valor predeterminado es `moondream`, elegido por su tamaño reducido. Para probar una alternativa con mayor capacidad visual, puedes usar `qwen2.5vl:3b`, que necesita más memoria.
+
+Descarga el modelo elegido desde PowerShell:
+
+```powershell
+ollama pull moondream
+# Alternativa:
+ollama pull qwen2.5vl:3b
+```
+
+Ollama debe permanecer ejecutándose. Su API local escucha normalmente en `http://localhost:11434`.
+
+## Instalación
 
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
+Copy-Item .env.example .env
 ```
 
-Si PowerShell impide activar el entorno virtual, puedes ejecutar los comandos de instalación usando directamente `.venv\Scripts\python.exe`, sin cambiar la política de ejecución.
+Si PowerShell impide activar el entorno virtual, usa directamente `.venv\Scripts\python.exe`.
 
-## Configuración de Gemini
+## Configuración local
 
-1. Copia la plantilla:
+Edita `.env`:
 
-   ```powershell
-   Copy-Item .env.example .env
-   ```
+```dotenv
+OLLAMA_URL=http://localhost:11434
+OLLAMA_MODEL=moondream
+OLLAMA_KEEP_ALIVE=10m
+OLLAMA_TIMEOUT_SECONDS=90
+MAX_TASK_DURATION_SECONDS=240
+MAX_SCREEN_ACTIONS=8
+```
 
-2. Abre `.env` con un editor local.
-3. Pega tu API Key únicamente en `GEMINI_API_KEY`. No la compartas por chat, capturas, logs ni commits.
-4. Si ya reemplazaste la clave que se había expuesto anteriormente, cambia `GEMINI_KEY_ROTATED=false` a `GEMINI_KEY_ROTATED=true`. Esta variable es una confirmación manual; Jarvis no puede comprobar si la clave fue rotada.
-5. Guarda el archivo. `.env` está excluido de Git.
+Puedes cambiar `OLLAMA_MODEL` por `qwen2.5vl:3b` si ya lo descargaste. También puedes cambiar el modelo predeterminado en `ollama_client.py`, en la constante `DEFAULT_MODEL`.
 
-No subas `.env` al repositorio. Si alguna vez se publica una clave, revócala desde Google AI Studio y genera otra.
+- `OLLAMA_KEEP_ALIVE=10m` mantiene el modelo cargado durante diez minutos después de una solicitud.
+- `OLLAMA_TIMEOUT_SECONDS` limita el tiempo de espera de cada llamada.
+- `MAX_TASK_DURATION_SECONDS` limita la duración total de una tarea.
 
-## Primer inicio
+BabyJarvis consulta `/api/tags` al iniciar para comprobar que Ollama responde y que el modelo configurado está instalado. Si el servicio está apagado o falta el modelo, muestra un error concreto y no inicia tareas.
 
-Con el entorno virtual activo:
+## Capturas ligeras
+
+Antes de enviarla a Ollama, la captura se convierte a RGB, se reduce proporcionalmente hasta un máximo de 960 × 540 y se comprime como JPEG. La imagen reducida se codifica en base64 y se envía en `messages[0].images` a `/api/chat`. Se conserva la proporción original para que las coordenadas normalizadas sigan correspondiendo a la captura completa.
+
+El cliente HTTP se reutiliza y envía `keep_alive` en cada solicitud para evitar descargar/cargar el modelo en cada ronda. Las respuestas se solicitan en JSON.
+
+## Inicio
 
 ```powershell
 python .\jarvis_gui.py
 ```
 
-Se abrirá la ventana de Jarvis. La primera inicialización valida la configuración local y crea el cliente Gemini. Si aparece un error, revisa el mensaje de la interfaz y el archivo local `agent_debug.log`; antes de compartirlo, comprueba que no contenga datos privados.
+La GUI conserva el ciclo de tareas serial, captura coordinada, historial, pausa y parada de emergencia. Las acciones siguen pasando por el mismo validador de JSON, validación de coordenadas normalizadas, límites de acciones y verificación visual independiente antes de declarar una tarea completada.
 
-## Modelo Gemini fijo
+## Voz opcional
 
-BabyJarvis utiliza exclusivamente `gemini-3.5-flash` para analizar la pantalla, proponer acciones y verificar resultados. El modelo está fijado en código: no hay selector, fallback a otros modelos ni reintentos automáticos. Las respuestas visuales solicitan lotes mínimos y disponen de un límite de 1024 tokens; si Gemini corta el JSON, la respuesta completa se descarta sin ejecutar acciones.
+La entrada de voz no se carga en el bucle principal. Si quieres habilitarla más adelante:
 
-Si la API, el modelo o una respuesta estructurada falla, BabyJarvis detiene el servicio completo, descarta las tareas pendientes y requiere reiniciar la aplicación. No ejecuta acciones nuevas después de ese fallo.
+```powershell
+python -m pip install -r requirements-voice.txt
+```
 
-La verificación visual también utiliza `gemini-3.5-flash`; no se necesita un segundo modelo ni una segunda API Key.
+El módulo `voice_input.py` carga `faster-whisper` de forma diferida y permite `tiny` o `base`, CPU e `int8`. No se inicializa ningún modelo de voz hasta llamar explícitamente a `transcribe_file()`.
 
-La estrategia actual prioriza el cursor y, en Windows, contempla Win+R y CMD/PowerShell como métodos alternativos. Los nombres de aplicaciones no están limitados a una lista fija: el agente utiliza el nombre solicitado por el usuario. No existe un fallback nativo ligado a aplicaciones concretas. La captura y el control de escritorio actuales siguen siendo específicos de Windows; la abstracción multiplataforma para Linux queda pendiente.
-
-## Prompt visual editable
-
-El prompt de percepción y control visual está en `prompts/desktop_agent.md`. BabyJarvis lee ese archivo desde disco en cada decisión visual, completa los marcadores con la etapa actual, la solicitud, el historial y las dimensiones reales de la captura, y envía el texto junto con la imagen a Gemini.
-
-Puedes editar el Markdown para ajustar instrucciones y reglas sin modificar `screen_vision.py`. Conserva los marcadores dinámicos. Si el archivo falta o está incompleto, la decisión falla de forma segura y no se ejecutan acciones.
-
-Gemini no abre archivos locales directamente: BabyJarvis lee el `.md` y transmite su contenido en la solicitud.
-
-Gemini devuelve coordenadas normalizadas de 0 a 1000 por eje. `screen_vision.py` las convierte a píxeles de la captura mediante una fórmula determinista y valida el resultado antes de crear acciones; las capas posteriores reciben únicamente píxeles. No se ajustan valores fuera del rango normalizado.
-
-## Primera prueba segura en el notebook
-
-Hazla después de iniciar la aplicación y confirmar que la API Key local está configurada:
-
-1. Deja abierta una aplicación no sensible, por ejemplo el Bloc de notas, con un documento vacío.
-2. Envía una instrucción sencilla para abrir una aplicación o mostrar una ventana, sin pedir que escriba, envíe, elimine o guarde información.
-3. Observa la captura y el lote propuesto.
-4. Comprueba en la interfaz el lote propuesto y las capturas guardadas. El modo autónomo puede hacer clic, escribir y pulsar teclas sin pedir confirmación.
-5. Comprueba que Jarvis vuelva a capturar la pantalla y que la finalización se confirme mediante una segunda consulta al mismo modelo fijo.
-
-El botón **Parada de emergencia** cancela la tarea activa y descarta las instrucciones pendientes. El botón de cierre también solicita la cancelación. No son una garantía de reversión: una acción que ya se haya ejecutado no se deshace automáticamente. La ejecución sigue acotada por los límites globales de duración, rondas y acciones configurados.
-
-## Pruebas automatizadas
+## Pruebas
 
 ```powershell
 python -m pytest tests -q
@@ -93,14 +94,12 @@ Get-ChildItem -Recurse -Filter *.py |
 
 ## Privacidad y seguridad
 
-- Las capturas del monitor principal se envían a Gemini para análisis cuando se ejecuta una tarea.
-- El modo autónomo no solicita aprobación manual para clics, doble clic, arrastre, escritura, teclas ni desplazamiento.
-- Cada captura tomada durante una tarea se guarda localmente en `debug_captures/` como PNG, junto con un JSON de metadatos (hora, tarea, dimensiones y geometría).
-- Cada tarea mantiene además `debug_captures/<task_id>/events.jsonl`, con la secuencia temporal de estados, actividad, lotes propuestos, acciones redactadas, errores y resultado final. Los textos escritos se registran solo por cantidad de caracteres para no almacenar contraseñas ni contenido privado.
-- La carpeta está excluida de Git; revisa y elimina las capturas cuando ya no las necesites, porque pueden contener información privada.
-- No se deben guardar claves, capturas privadas, diagnósticos del equipo ni logs en Git.
-- La verificación visual es probabilística; revisa el resultado en pantalla y no uses Jarvis para operaciones irreversibles o sensibles.
+- El análisis visual es local si Ollama está configurado en localhost. No se transmiten capturas a Gemini ni a otro servicio remoto.
+- Las capturas de depuración se guardan en `debug_captures/`; pueden contener información privada y no deben publicarse.
+- Los registros evitan guardar el contenido de los textos escritos, pero revisa logs y capturas antes de compartirlos.
+- La automatización puede hacer clic, escribir y pulsar teclas. No la uses para operaciones financieras, destructivas, irreversibles o sensibles.
+- La parada de emergencia solicita la cancelación y descarta las tareas pendientes; no revierte una acción que ya se haya ejecutado.
 
-## Limitaciones pendientes
+## Limitaciones
 
-La CI confirma compilación y pruebas unitarias en un entorno Windows automatizado. No sustituye las pruebas en tu notebook: GUI real, DPI/monitores, captura GDI, control físico de mouse/teclado y disponibilidad/cuota de tu API Key deben comprobarse localmente.
+La captura GDI, la geometría y el control nativo del escritorio siguen siendo específicos de Windows. La abstracción multiplataforma para Linux todavía no está implementada. La calidad de reconocimiento depende del modelo local, de la RAM disponible y del rendimiento de la notebook.
