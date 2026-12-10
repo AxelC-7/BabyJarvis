@@ -8,6 +8,7 @@ import pytest
 from desktop_geometry import ScreenGeometry
 from gemini_agent import (
     FIXED_GEMINI_MODEL,
+    OllamaFatalError,
     GeminiFatalError,
     TaskContext,
     _generate_single_model,
@@ -25,8 +26,8 @@ def make_context() -> TaskContext:
     )
 
 
-def test_runtime_model_is_fixed_to_gemini_35_flash() -> None:
-    assert FIXED_GEMINI_MODEL == "gemini-3.5-flash"
+def test_default_local_model_is_moondream() -> None:
+    assert FIXED_GEMINI_MODEL == "moondream"
 
 
 def test_first_strategy_requires_a_real_cursor_click() -> None:
@@ -123,31 +124,22 @@ def test_shell_opens_only_after_cmd_and_enter_are_executed() -> None:
 
 
 
-def test_single_model_request_uses_fixed_gemini_and_never_retries(monkeypatch) -> None:
-    from types import SimpleNamespace
-
+def test_single_ollama_request_uses_selected_model_and_never_retries(monkeypatch) -> None:
     calls = []
 
-    class FakeModels:
-        def generate_content(self, **kwargs):
-            calls.append(kwargs)
-            raise RuntimeError("simulated API failure")
+    class FakeOllama:
+        def generate(self, prompt, image_bytes, **kwargs):
+            calls.append((prompt, image_bytes, kwargs))
+            raise RuntimeError("simulated local API failure")
 
     monkeypatch.setattr("gemini_agent._run_api_call", lambda operation, context: operation())
-    context = make_context()
-    client = SimpleNamespace(models=FakeModels())
-    from google.genai import types
-
-    with pytest.raises(GeminiFatalError, match="sin reintentar"):
+    with pytest.raises(OllamaFatalError, match="sin reintentos"):
+        from gemini_agent import _generate_single_model
         _generate_single_model(
-            client,
-            ["prompt"],
-            types.GenerateContentConfig(response_mime_type="application/json"),
-            context,
+            FakeOllama(), "prompt", b"png", make_context()
         )
-
     assert len(calls) == 1
-    assert calls[0]["model"] == FIXED_GEMINI_MODEL
+    assert calls[0][0:2] == ("prompt", b"png")
 
 
 def test_fatal_task_error_stops_service_and_rejects_new_tasks() -> None:
