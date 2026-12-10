@@ -44,6 +44,7 @@ OLLAMA_URL=http://localhost:11434
 OLLAMA_MODEL=moondream
 OLLAMA_KEEP_ALIVE=10m
 OLLAMA_TIMEOUT_SECONDS=90
+OLLAMA_NUM_CTX=2048
 MAX_TASK_DURATION_SECONDS=240
 MAX_SCREEN_ACTIONS=8
 ```
@@ -52,13 +53,14 @@ Puedes cambiar `OLLAMA_MODEL` por `qwen2.5vl:3b` si ya lo descargaste. También 
 
 - `OLLAMA_KEEP_ALIVE=10m` mantiene el modelo cargado durante diez minutos después de una solicitud.
 - `OLLAMA_TIMEOUT_SECONDS` limita el tiempo de espera de cada llamada.
+- `OLLAMA_NUM_CTX=2048` define el contexto solicitado a Ollama; puede ajustarse según el modelo y la memoria disponible.
 - `MAX_TASK_DURATION_SECONDS` limita la duración total de una tarea.
 
 BabyJarvis consulta `/api/tags` al iniciar para comprobar que Ollama responde y que el modelo configurado está instalado. Si el servicio está apagado o falta el modelo, muestra un error concreto y no inicia tareas.
 
 ## Capturas ligeras
 
-Antes de enviarla a Ollama, la captura se convierte a RGB, se reduce proporcionalmente hasta un máximo de 960 × 540 y se comprime como JPEG. La imagen reducida se codifica en base64 y se envía en `messages[0].images` a `/api/chat`. Se conserva la proporción original para que las coordenadas normalizadas sigan correspondiendo a la captura completa.
+Antes de enviarla a Ollama, la captura se convierte a RGB, se reduce proporcionalmente y se comprime como JPEG. Moondream usa como máximo 640 × 360 para reducir el consumo de contexto; `qwen2.5vl:3b` usa hasta 960 × 540. La imagen se envía en `messages[0].images` a `/api/chat`. Se conserva la proporción original y las coordenadas normalizadas siguen correspondiendo a la captura completa. El prompt visual se mantiene compacto y la respuesta tiene un máximo de 192 tokens.
 
 El cliente HTTP se reutiliza y envía `keep_alive` en cada solicitud para evitar descargar/cargar el modelo en cada ronda. Las respuestas se solicitan en JSON.
 
