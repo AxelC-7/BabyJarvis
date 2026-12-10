@@ -1,0 +1,2 @@
+# Optional speech-to-text dependency; install only if voice input is enabled.
+faster-whisper

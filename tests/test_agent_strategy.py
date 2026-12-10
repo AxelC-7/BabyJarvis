@@ -6,9 +6,9 @@ from threading import Event
 import pytest
 
 from desktop_geometry import ScreenGeometry
-from gemini_agent import (
-    FIXED_GEMINI_MODEL,
-    GeminiFatalError,
+from ollama_agent import (
+    DEFAULT_OLLAMA_MODEL,
+    OllamaFatalError,
     TaskContext,
     _generate_single_model,
     _record_strategy_progress,
@@ -25,13 +25,13 @@ def make_context() -> TaskContext:
     )
 
 
-def test_runtime_model_is_fixed_to_gemini_35_flash() -> None:
-    assert FIXED_GEMINI_MODEL == "gemini-3.5-flash"
+def test_default_local_model_is_moondream() -> None:
+    assert DEFAULT_OLLAMA_MODEL == "moondream"
 
 
 def test_first_strategy_requires_a_real_cursor_click() -> None:
     context = make_context()
-    with pytest.raises(GeminiFatalError, match="clic visible"):
+    with pytest.raises(OllamaFatalError, match="clic visible"):
         _validate_strategy_actions(
             [CursorAction("press", keys=("WINDOWS", "R"))],
             context,
@@ -55,7 +55,7 @@ def test_first_batch_cannot_use_windows_shortcuts_after_a_click_without_new_capt
         CursorAction("click", x=20, y=20),
         CursorAction("press", keys=("WINDOWS", "S")),
     ]
-    with pytest.raises(GeminiFatalError, match="No se permiten atajos"):
+    with pytest.raises(OllamaFatalError, match="No se permiten atajos"):
         _validate_strategy_actions(actions, context)
 
 
@@ -79,7 +79,7 @@ def test_cursor_attempt_is_recorded_only_after_click_execution() -> None:
 def test_console_cannot_be_launched_before_win_r() -> None:
     context = make_context()
     context.cursor_attempted = True
-    with pytest.raises(GeminiFatalError, match="antes de intentar Win"):
+    with pytest.raises(OllamaFatalError, match="antes de intentar Win"):
         _validate_strategy_actions([CursorAction("write", text="cmd")], context)
 
 
@@ -87,7 +87,7 @@ def test_shell_command_requires_console_opened_through_run_dialog() -> None:
     context = make_context()
     context.cursor_attempted = True
     context.win_r_attempted = True
-    with pytest.raises(GeminiFatalError, match="no fue abierto"):
+    with pytest.raises(OllamaFatalError, match="no fue abierto"):
         _validate_strategy_actions(
             [CursorAction("write", text="start firefox")],
             context,
@@ -103,7 +103,7 @@ def test_only_simple_application_launch_commands_are_allowed_in_shell() -> None:
         [CursorAction("write", text="start firefox")],
         context,
     )
-    with pytest.raises(GeminiFatalError, match="comandos simples de lanzamiento"):
+    with pytest.raises(OllamaFatalError, match="comandos simples de lanzamiento"):
         _validate_strategy_actions(
             [CursorAction("write", text="Start-Process firefox; Remove-Item *")],
             context,
@@ -123,31 +123,22 @@ def test_shell_opens_only_after_cmd_and_enter_are_executed() -> None:
 
 
 
-def test_single_model_request_uses_fixed_gemini_and_never_retries(monkeypatch) -> None:
-    from types import SimpleNamespace
-
+def test_single_ollama_request_uses_selected_model_and_never_retries(monkeypatch) -> None:
     calls = []
 
-    class FakeModels:
-        def generate_content(self, **kwargs):
-            calls.append(kwargs)
-            raise RuntimeError("simulated API failure")
+    class FakeOllama:
+        def generate(self, prompt, image_bytes, **kwargs):
+            calls.append((prompt, image_bytes, kwargs))
+            raise RuntimeError("simulated local API failure")
 
-    monkeypatch.setattr("gemini_agent._run_api_call", lambda operation, context: operation())
-    context = make_context()
-    client = SimpleNamespace(models=FakeModels())
-    from google.genai import types
-
-    with pytest.raises(GeminiFatalError, match="sin reintentar"):
+    monkeypatch.setattr("ollama_agent._run_api_call", lambda operation, context: operation())
+    with pytest.raises(OllamaFatalError, match="sin reintentos"):
+        from ollama_agent import _generate_single_model
         _generate_single_model(
-            client,
-            ["prompt"],
-            types.GenerateContentConfig(response_mime_type="application/json"),
-            context,
+            FakeOllama(), "prompt", b"png", make_context()
         )
-
     assert len(calls) == 1
-    assert calls[0]["model"] == FIXED_GEMINI_MODEL
+    assert calls[0][0:2] == ("prompt", b"png")
 
 
 def test_fatal_task_error_stops_service_and_rejects_new_tasks() -> None:

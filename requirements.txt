@@ -1,5 +1,3 @@
-google-genai
 httpx
-pyautogui
 pillow
 psutil
