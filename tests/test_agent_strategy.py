@@ -227,7 +227,7 @@ def test_visual_prompt_is_loaded_from_markdown_and_uses_current_capture_bounds()
     )
     assert "1366 × 768" in prompt
     assert "normalizado de 0 a 1000 por eje" in prompt
-    assert "NO devuelvas píxeles" in prompt
+    assert "nunca devuelvas píxeles" in prompt
     assert '"abre paint"' in prompt
     assert "ETAPA DE PRUEBA" in prompt
     assert "{{SCREEN_WIDTH}}" not in prompt

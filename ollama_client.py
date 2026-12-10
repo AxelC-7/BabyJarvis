@@ -13,7 +13,12 @@ from PIL import Image
 DEFAULT_OLLAMA_URL = "http://localhost:11434"
 DEFAULT_MODEL = "moondream"
 DEFAULT_KEEP_ALIVE = "10m"
-DEFAULT_IMAGE_SIZE = (960, 540)
+# Moondream tiene un presupuesto de contexto reducido. Qwen puede aprovechar
+# una imagen mayor, a costa de más memoria.
+DEFAULT_IMAGE_SIZE = (640, 360)
+MODEL_IMAGE_SIZES = {"qwen2.5vl:3b": (960, 540)}
+DEFAULT_NUM_CTX = 2048
+DEFAULT_NUM_PREDICT = 192
 
 
 class OllamaError(RuntimeError):
@@ -28,7 +33,8 @@ class OllamaClient:
         model: str = DEFAULT_MODEL,
         timeout_seconds: float = 90.0,
         keep_alive: str = DEFAULT_KEEP_ALIVE,
-        max_image_size: tuple[int, int] = DEFAULT_IMAGE_SIZE,
+        max_image_size: tuple[int, int] | None = None,
+        num_ctx: int = DEFAULT_NUM_CTX,
     ) -> None:
         if not model.strip():
             raise ValueError("OLLAMA_MODEL no puede estar vacío.")
@@ -36,8 +42,13 @@ class OllamaClient:
             raise ValueError("OLLAMA_TIMEOUT_SECONDS debe ser mayor que cero.")
         self.base_url = base_url.rstrip("/")
         self.model = model.strip()
+        if num_ctx < 512:
+            raise ValueError("OLLAMA_NUM_CTX debe ser al menos 512.")
         self.keep_alive = keep_alive
-        self.max_image_size = max_image_size
+        self.max_image_size = max_image_size or MODEL_IMAGE_SIZES.get(
+            self.model, DEFAULT_IMAGE_SIZE
+        )
+        self.num_ctx = num_ctx
         self.http = httpx.Client(
             timeout=httpx.Timeout(timeout_seconds, connect=min(5.0, timeout_seconds)),
             headers={"Content-Type": "application/json"},
@@ -86,7 +97,7 @@ class OllamaClient:
         prompt: str,
         image_bytes: bytes,
         *,
-        max_tokens: int = 1024,
+        max_tokens: int = DEFAULT_NUM_PREDICT,
         temperature: float = 0.1,
     ) -> str:
         if not prompt.strip():
@@ -107,7 +118,7 @@ class OllamaClient:
             "options": {
                 "temperature": temperature,
                 "num_predict": max_tokens,
-                "num_ctx": 4096,
+                "num_ctx": self.num_ctx,
             },
         }
         try:
