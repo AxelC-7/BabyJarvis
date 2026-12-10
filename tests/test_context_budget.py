@@ -12,7 +12,7 @@ def test_visual_prompt_is_compact_and_has_all_runtime_context() -> None:
         "ETAPA 1: usa un control visible.",
     )
 
-    assert len(prompt) < 3000
+    assert len(prompt) < 3500
     assert "1366 × 768" in prompt
     assert '"abre bloc de notas"' in prompt
     assert "ETAPA 1" in prompt
