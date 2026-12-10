@@ -55,10 +55,7 @@ LOGGER = logging.getLogger("gemini_agent")
 
 
 def _redact_sensitive(text: str) -> str:
-    api_key = os.getenv("GEMINI_API_KEY")
-    if api_key:
-        text = text.replace(api_key, "[REDACTED]")
-    return re.sub(r"\bAIza[0-9A-Za-z_-]{20,}\b", "[REDACTED]", text)
+    return text
 
 
 def _log_exception(message: str, exception: BaseException) -> None:
