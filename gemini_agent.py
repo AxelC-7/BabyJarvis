@@ -45,6 +45,7 @@ LOG_PATH = BASE_DIR / "agent_debug.log"
 FIXED_GEMINI_MODEL = DEFAULT_MODEL
 MODEL = os.getenv("OLLAMA_MODEL", DEFAULT_MODEL)
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+_ACTIVE_CLIENT: OllamaClient | None = None
 TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "90"))
 MAX_ACTIONS = int(os.getenv("MAX_SCREEN_ACTIONS", "8"))
 MAX_TASK_DURATION_SECONDS = float(os.getenv("MAX_TASK_DURATION_SECONDS", "180"))
@@ -209,7 +210,7 @@ def load_env_file(path: Path) -> None:
 
 def create_client() -> OllamaClient:
     """Initialize and validate the configured local Ollama model."""
-    global MODEL, TIMEOUT_SECONDS, MAX_ACTIONS, MAX_TASK_DURATION_SECONDS, OLLAMA_URL
+    global MODEL, TIMEOUT_SECONDS, MAX_ACTIONS, MAX_TASK_DURATION_SECONDS, OLLAMA_URL, _ACTIVE_CLIENT
     load_env_file(BASE_DIR / ".env")
     MODEL = os.getenv("OLLAMA_MODEL", DEFAULT_MODEL).strip()
     OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434").rstrip("/")
@@ -230,6 +231,7 @@ def create_client() -> OllamaClient:
         max_image_size=(960, 540),
     )
     client.check_ready()
+    _ACTIVE_CLIENT = client
     return client
 
 
@@ -238,11 +240,13 @@ def get_primary_model() -> str:
 
 
 def set_primary_model(model: str) -> None:
-    global MODEL
+    global MODEL, _ACTIVE_CLIENT
     normalized = model.strip()
     if not normalized:
         raise ValueError("El identificador del modelo no puede estar vacío.")
     MODEL = normalized
+    if _ACTIVE_CLIENT is not None:
+        _ACTIVE_CLIENT.model = normalized
 
 
 def _check_task(context: TaskContext, *, respect_pause: bool = True) -> None:
